@@ -124,6 +124,8 @@ class SkyScanK8sJobFactory:
             2. init-s3:           uploads the startup.json to S3
             3. init-ewms:         requests the EWMS workflow, which downloads the
                                   startup.json from S3 (so, this must be after #2)
+        Then, the server starts. It loads the event from the same startup.json instead
+        of extracting it again, so its args must otherwise match init-startup-json's.
 
         NOTE: Let's keep definitions as straightforward as possible.
         """
@@ -221,7 +223,7 @@ class SkyScanK8sJobFactory:
                     - name: {get_skyscan_server_container_name(scan_id)}
                       image: {images.get_skyscan_docker_image(docker_tag)}
                       command: []
-                      args: {_to_inline_yaml_str(scanner_server_args.split())}
+                      args: {_to_inline_yaml_str([*scanner_server_args.split(), "--reuse-startup-json"])}
                       env: {_to_inline_yaml_str(scanner_server_envvars)}
                       resources:
                         limits:

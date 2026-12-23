@@ -237,7 +237,10 @@ async def _assert_db_skyscank8sjobs_coll(  # noqa: MFL000
                     "spec": {
                         "containers": [
                             {
-                                "args": scanner_server_args.split(),
+                                "args": [
+                                    *scanner_server_args.split(),
+                                    "--reuse-startup-json",
+                                ],
                                 "command": [],
                                 "env": [
                                     {

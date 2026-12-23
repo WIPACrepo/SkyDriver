@@ -30,7 +30,7 @@ Each scan is one Kubernetes job. Its pod prepares the event, requests an EWMS wo
        | write /common-space/ewms.json            :                      |
        v                                          +---- download ------->|
     4. skyscan-server      [scanner image]                               v
-       | prepare the event again                               HTCondor sends file
+       | load frames from startup.json                         HTCondor sends file
        | read ewms.json                                        to each worker
        | connect to queues                                               |
        |                                                                 v
@@ -52,6 +52,7 @@ Kubernetes starts each init container only after the previous one succeeds. So:
 
 - ``startup.json`` is in S3 before the workflow is requested. The EWMS Task Management Service (TMS) downloads the file when it starts the taskforce, so the file must already be there.
 - ``ewms.json``, which tells the server how to connect to the queues, exists before the server starts.
+- The server loads the event from the same ``startup.json`` that the workers get, so the event is only extracted once.
 
 Only the pod and the TMS connect to S3.
 

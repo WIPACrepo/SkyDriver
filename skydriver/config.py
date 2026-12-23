@@ -80,7 +80,8 @@ class EnvConfig:
 
     THIS_IMAGE_WITH_TAG: str = ""
     # TODO: update this either in k8s or here
-    # NOTE: this image must support the scanner server's '--startup-json-only'
+    # NOTE: this image must support the scanner server's '--startup-json-only' and
+    #       '--reuse-startup-json'
     MIN_SKYMAP_SCANNER_TAG: str = "v4.0.0"
 
     # k8s
