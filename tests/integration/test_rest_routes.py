@@ -9,6 +9,7 @@ import re
 import time
 from collections.abc import Callable
 from typing import Any, cast
+from unittest import mock
 
 import humanfriendly  # type: ignore[import-untyped]
 import pytest
@@ -16,6 +17,7 @@ import requests
 from pymongo import AsyncMongoClient
 from rest_tools.client import RestClient
 from rest_tools.openapi_tools import request_and_validate
+from wipac_dev_tools.container_registry_tools import ImageNotFoundException
 
 import skydriver.images  # export
 from skydriver.__main__ import setup_ewms_client
@@ -283,11 +285,63 @@ async def _assert_db_skyscank8sjobs_coll(  # noqa: MFL000
                                     }
                                 ],
                             },
+                        ],
+                        "initContainers": [
+                            # NOTE: order matters
                             {
                                 "args": [
-                                    "/common-space/startup.json",
-                                    "--wait-indefinitely",
+                                    *scanner_server_args.split(),
+                                    "--startup-json-only",
                                 ],
+                                "command": [],
+                                "env": [
+                                    {
+                                        "name": "SKYSCAN_EWMS_JSON",
+                                        "value": "/common-space/ewms.json",
+                                    },
+                                    {
+                                        "name": "SKYSCAN_SKYDRIVER_ADDRESS",
+                                        "value": "https://" + os.environ["HERE_URL"],
+                                    },
+                                    {
+                                        "name": "SKYSCAN_SKYDRIVER_SCAN_ID",
+                                        "value": post_resp["scan_id"],
+                                    },
+                                    {
+                                        "name": "SKYSCAN_EWMS_PILOT_LOG",
+                                        "value": "WARNING",
+                                    },
+                                    {
+                                        "name": "SKYSCAN_MQ_CLIENT_LOG",
+                                        "value": "WARNING",
+                                    },
+                                    {"name": "SKYSCAN_SKYDRIVER_AUTH", "value": ""},
+                                ]
+                                + [
+                                    {"name": k, "value": str(v)}
+                                    for k, v in post_scan_body[
+                                        "scanner_server_env"
+                                    ].items()
+                                ],
+                                "image": f"icecube/skymap_scanner:{docker_tag_expected}",
+                                "name": f"init-startup-json-{post_resp['scan_id']}",
+                                "resources": {
+                                    "limits": {"cpu": "1.0", "memory": "1024000000"},
+                                    "requests": {
+                                        "cpu": "0.1",
+                                        "ephemeral-storage": "8G",
+                                        "memory": "1024000000",
+                                    },
+                                },
+                                "volumeMounts": [
+                                    {
+                                        "mountPath": "/common-space",
+                                        "name": "common-space-volume",
+                                    }
+                                ],
+                            },
+                            {
+                                "args": ["/common-space/startup.json"],
                                 "command": ["python", "-m", "s3_sidecar"],
                                 "env": [
                                     {
@@ -328,7 +382,7 @@ async def _assert_db_skyscank8sjobs_coll(  # noqa: MFL000
                                     },
                                 ],
                                 "image": os.environ["THIS_IMAGE_WITH_TAG"],
-                                "name": f"sidecar-s3-{post_resp['scan_id']}",
+                                "name": f"init-s3-{post_resp['scan_id']}",
                                 "resources": {
                                     "limits": {"cpu": "0.1", "memory": "100M"},
                                     "requests": {
@@ -344,8 +398,6 @@ async def _assert_db_skyscank8sjobs_coll(  # noqa: MFL000
                                     }
                                 ],
                             },
-                        ],
-                        "initContainers": [
                             {
                                 "args": [
                                     post_resp["scan_id"],
@@ -1216,6 +1268,60 @@ async def _assert_scan_id_redirects(
                 == resp_a2["replaced_by_scan_id"]
                 == resp_b2["scan_id"]
             )
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        skydriver.images.ImageTooOldException(),
+        ImageNotFoundException("3.4.0"),
+    ],
+)
+async def test_105__rescan_unsupported_image(
+    exc: Exception,
+    server: Callable[[], RestClient],
+    mongo_client: AsyncMongoClient,
+) -> None:
+    """Test that a rescan w/ an unsupported image is rejected w/o side effects."""
+    rc = server()
+
+    manifest = await _launch_scan(
+        rc,
+        mongo_client,
+        {
+            **POST_SCAN_BODY,
+            "docker_tag": "3.4.0",
+            "cluster": {"foobar": 1, "a-schedd": 999, "cloud": 4568},
+        },
+        "3.4.0",
+    )
+    scan_id = manifest["scan_id"]
+    db = mongo_client["SkyDriver_DB"]
+
+    async def _snapshot() -> tuple:
+        return (
+            await db["Manifests"].find({}, {"_id": 0}).to_list(None),
+            await db["ScanRequests"].find({}, {"_id": 0}).to_list(None),
+        )
+
+    before = await _snapshot()
+    assert len(before[0]) == len(before[1]) == 1
+
+    with (
+        mock.patch("skydriver.images.resolve_docker_tag", side_effect=exc),
+        pytest.raises(requests.exceptions.HTTPError) as e,
+    ):
+        await rc.request(
+            "POST",
+            f"/scan/{scan_id}/actions/rescan",
+            {"abort_first": True, "replace_scan": True},
+        )
+    assert e.value.response is not None
+    assert e.value.response.status_code == 422
+    assert "cannot rescan" in str(e.value)
+
+    # not aborted, not replaced, and no rescan recorded
+    assert await _snapshot() == before
 
 
 async def test_110__rescan_replacement_redirect(

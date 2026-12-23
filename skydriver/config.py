@@ -79,7 +79,9 @@ class EnvConfig:
     SCAN_POD_WATCHDOG_DELAY: int = 1 * 60  # 1 min
 
     THIS_IMAGE_WITH_TAG: str = ""
-    MIN_SKYMAP_SCANNER_TAG: str = "v4.0.0"  # TODO: update this either in k8s or here
+    # TODO: update this either in k8s or here
+    # NOTE: this image must support the scanner server's '--startup-json-only'
+    MIN_SKYMAP_SCANNER_TAG: str = "v4.0.0"
 
     # k8s
     K8S_NAMESPACE: str = ""

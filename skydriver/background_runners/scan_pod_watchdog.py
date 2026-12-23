@@ -5,6 +5,7 @@ import logging
 import time
 
 import kubernetes.client  # type: ignore[import-untyped]
+import requests
 from pymongo import AsyncMongoClient
 from rest_tools.client import RestClient
 from tenacity import retry, stop_never, wait_fixed
@@ -94,11 +95,19 @@ async def _has_scan_been_rescanned_too_many_times_too_recently(
 async def _request_replacement_rescan(skyd_rc: RestClient, scan_id: str) -> None:
     # submit rescans w/ "abort_first" (also stops ewms workers) -- talk to self
     LOGGER.info(f"requesting rescan for {scan_id=}")
-    await skyd_rc.request(
-        "POST",
-        f"/scan/{scan_id}/actions/rescan",
-        {"abort_first": True, "replace_scan": True},
-    )
+    try:
+        await skyd_rc.request(
+            "POST",
+            f"/scan/{scan_id}/actions/rescan",
+            {"abort_first": True, "replace_scan": True},
+        )
+    except requests.exceptions.HTTPError as e:
+        # 422 -> this scan cannot be rescanned (ex: its image is now too old), so skip
+        #   it -- otherwise, it would keep other scans from being restarted
+        if e.response is not None and e.response.status_code == 422:
+            LOGGER.warning(f"rescan was rejected for {scan_id=}: {e!r}")
+            return
+        raise
 
 
 @retry(

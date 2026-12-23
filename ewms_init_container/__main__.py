@@ -6,7 +6,7 @@ import dataclasses as dc
 import json
 import logging
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import boto3  # type: ignore[import-untyped]
 import requests
@@ -21,10 +21,6 @@ QUEUE_ALIAS_TOCLIENT = "to-client-queue"  # ''
 QUEUE_ALIAS_FROMCLIENT = "from-client-queue"  # ''
 
 REST_TIMEOUT = 5 * 60  # we are highly dependant on other components, so be patient
-
-SCANNER_CURL_TIMEOUT = 30 * 60  # be generous
-# ^^^ w/ a busy condor:     workers launch after the sidecar (no timeout needed)
-#     w/ a non-busy condor: workers (curling) need to wait for sidecar (mostly k8s start-up time)
 
 EWMS_URL_V_PREFIX = "v1"
 MQS_URL_V_PREFIX = "v1"
@@ -98,7 +94,13 @@ def present_envvars(prefix: str) -> dict[str, str]:
 
 
 async def request_workflow_on_ewms(ewms_rc: RestClient, s3_url_get: str) -> str:
-    """Request a workflow in EWMS."""
+    """Request a workflow in EWMS.
+
+    The S3 object must already exist: EWMS downloads it, then gives it to each worker.
+    """
+    # EWMS names the file after the last segment of the url's path
+    startup_json_name = PurePosixPath(ENV.S3_OBJECT_KEY).name
+
     body = {
         "public_queue_aliases": [QUEUE_ALIAS_TOCLIENT, QUEUE_ALIAS_FROMCLIENT],
         "tasks": [
@@ -110,17 +112,8 @@ async def request_workflow_on_ewms(ewms_rc: RestClient, s3_url_get: str) -> str:
                 "task_args": (
                     "python -m skymap_scanner.client "
                     "--infile {{INFILE}} --outfile {{OUTFILE}} "
-                    "--client-startup-json {{DATA_HUB}}/startup.json"
-                ),
-                "init_image": ENV.EWMS_TASK_IMAGE,  # piggyback this image since it's already present
-                "init_args": (  # to get the s3 object/file
-                    "bash -c "
-                    '"'  # quote for bash -c "..."
-                    "curl --fail-with-body "
-                    f"--max-time {SCANNER_CURL_TIMEOUT} "
-                    "-o {{DATA_HUB}}/startup.json "
-                    f"'{s3_url_get}'"  # single-quote the url
-                    '"'  # unquote for bash -c "..."
+                    "--client-startup-json {{DATA_HUB}}/"
+                    f"{startup_json_name}"
                 ),
                 "n_workers": ENV.EWMS_N_WORKERS,
                 "pilot_config": {
@@ -132,8 +125,6 @@ async def request_workflow_on_ewms(ewms_rc: RestClient, s3_url_get: str) -> str:
                             # 1st: start with any/all present env vars
                             **present_envvars("EWMS_PILOT_"),
                             # 2nd: add to and/or override those...
-                            "EWMS_PILOT_INIT_TIMEOUT": SCANNER_CURL_TIMEOUT + 1,
-                            # ^^^ '+1' guarantees any timeout will be due to curl & not this
                             "EWMS_PILOT_TASK_TIMEOUT": ENV.EWMS_PILOT_TASK_TIMEOUT,
                             "EWMS_PILOT_TIMEOUT_QUEUE_INCOMING": ENV.EWMS_PILOT_TIMEOUT_QUEUE_INCOMING,
                             "EWMS_PILOT_CONTAINER_DEBUG": "True",  # toggle?
@@ -142,7 +133,7 @@ async def request_workflow_on_ewms(ewms_rc: RestClient, s3_url_get: str) -> str:
                         }.items()
                         if v  # filter out any falsy values
                     },
-                    "input_files": [],
+                    "input_files": [s3_url_get],  # -> {{DATA_HUB}}/<startup_json_name>
                 },
                 "worker_config": {
                     "do_transfer_worker_stdouterr": True,  # toggle?

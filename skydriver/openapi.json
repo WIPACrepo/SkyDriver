@@ -441,6 +441,16 @@
                     },
                     "404": {
                         "$ref": "#/components/responses/Error404"
+                    },
+                    "422": {
+                        "description": "The original scan's image is no longer supported or was not found. Nothing is changed: the original scan is not aborted or replaced.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
                     }
                 },
                 "description": "See `Manifest <https://wipacrepo.github.io/SkyDriver/apis/_generated/skydriver-objects.html#manifest>`__."
