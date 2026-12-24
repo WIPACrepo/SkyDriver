@@ -37,7 +37,7 @@ env:
   S3_SECRET_KEY__K8S_SECRET_KEY: cdf7c60b
   S3_BUCKET: 72017610
   K8S_SECRET_NAME: super-secrets
-  MIN_SKYMAP_SCANNER_TAG: "v3.1.2" # technically prod uses v4 as min tag but tests use this (same logic)
+  MIN_SKYMAP_SCANNER_IMAGE_DATE: "2023-01-01T00:00:00Z" # prod's date is newer but tests use old images (same logic)
   CVMFS_SKYSCAN_SINGULARITY_IMAGES_DIR: "./test-cvmfs/"
   K8S_NAMESPACE: "test_k8s_namespace"
   K8S_APPLICATION_NAME: "test_k8s_app_name"
@@ -81,7 +81,7 @@ jobs:
         with:
           token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
           ref: ${{ github.ref }}  # dont lock to sha (action needs to push)
-      - uses: WIPACrepo/wipac-dev-py-setup-action@v5.13
+      - uses: WIPACrepo/wipac-dev-py-setup-action@v5.14
         with:
           mode: PACKAGING
           python_min: 3.14
@@ -231,7 +231,7 @@ jobs:
               $(env | grep '^CI' | awk '$0="--env "$0') \
               $(env | grep '^CI_' | awk '$0="--env "$0') \
               $(env | grep '^SCAN_' | awk '$0="--env "$0') \
-              $(env | grep '^MIN_SKYMAP_SCANNER_TAG' | awk '$0="--env "$0') \
+              $(env | grep '^MIN_SKYMAP_SCANNER_IMAGE_DATE' | awk '$0="--env "$0') \
               $(env | grep '^HERE_URL' | awk '$0="--env "$0') \
               $(env | grep '^K8S_' | awk '$0="--env "$0') \
               --env CVMFS_SKYSCAN_SINGULARITY_IMAGES_DIR="$( realpath $CVMFS_SKYSCAN_SINGULARITY_IMAGES_DIR )" \

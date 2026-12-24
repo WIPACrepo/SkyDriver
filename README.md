@@ -25,6 +25,8 @@ A SaaS Solution for Neutrino Event Reconstruction using the Skymap Scanner
 
 SkyDriver automates the entire scanning of an event: starting all servers and workers, transferring all needed data, and finally, all tear-down. SkyDriver also includes a database for storing scan requests, progress reports, and results. The computational engine for a scan is the [Skymap Scanner](https://github.com/icecube/skymap_scanner). The main interface is a REST server with several [routes and methods](#rest-api).
 
+For what happens when a scan starts, see [How a Skymap Scanner Scan Starts](https://wipacrepo.github.io/SkyDriver/scan-startup.html).
+
 One of many workflows may be:
 
 1. Request a scan ([POST @ `/scan`](https://wipacrepo.github.io/SkyDriver/apis/skydriver.html#post--scan))

@@ -6,6 +6,12 @@
 
 .. toctree::
    :hidden:
+   :caption: Guides
+
+   scan-startup
+
+.. toctree::
+   :hidden:
    :caption: API
 
    apis/skydriver

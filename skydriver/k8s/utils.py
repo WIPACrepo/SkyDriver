@@ -89,10 +89,14 @@ class KubeAPITools:
 
         Returns `None` otherwise.
         """
-        if not pod.status or not pod.status.container_statuses:
+        if not pod.status:
             return None
 
-        for cs in pod.status.container_statuses:
+        # include init containers: if one is killed, the main container never starts
+        for cs in [
+            *(pod.status.init_container_statuses or []),
+            *(pod.status.container_statuses or []),
+        ]:
             if not cs.state:
                 continue
 

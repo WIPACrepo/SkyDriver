@@ -118,6 +118,15 @@ class SkyScanK8sJobFactory:
     ) -> sdict:
         """Create the K8s job manifest.
 
+        The init containers' order matters -- k8s runs them one at a time, each only
+        after the previous one succeeds:
+            1. init-startup-json: writes the startup.json
+            2. init-s3:           uploads the startup.json to S3
+            3. init-ewms:         requests the EWMS workflow, which downloads the
+                                  startup.json from S3 (so, this must be after #2)
+        Then, the server starts. It loads the event from the same startup.json instead
+        of extracting it again, so its args must otherwise match init-startup-json's.
+
         NOTE: Let's keep definitions as straightforward as possible.
         """
         ewms_init_envvars = (
@@ -130,7 +139,7 @@ class SkyScanK8sJobFactory:
             + ewms_envvars
             + EnvVarFactory.make_s3_envvars(scan_id)
         )
-        s3_sidecar_envvars = [
+        s3_upload_envvars = [
             {
                 "name": "K8S_SCANNER_SIDECAR_S3_LIFETIME_SECONDS",
                 "value": str(ENV.K8S_SCANNER_SIDECAR_S3_LIFETIME_SECONDS),
@@ -162,6 +171,38 @@ class SkyScanK8sJobFactory:
                   serviceAccountName: {ENV.K8S_SKYSCAN_JOBS_SERVICE_ACCOUNT}
                   restartPolicy: Never
                   initContainers:
+                    - name: init-startup-json-{scan_id}
+                      image: {images.get_skyscan_docker_image(docker_tag)}
+                      command: []
+                      args: {_to_inline_yaml_str([*scanner_server_args.split(), "--startup-json-only"])}
+                      env: {_to_inline_yaml_str(scanner_server_envvars)}
+                      resources:
+                        limits:
+                          memory: "{scanner_server_memory_bytes}"
+                          cpu: "{ENV.K8S_SCANNER_CPU_LIMIT}"
+                        requests:
+                          memory: "{scanner_server_memory_bytes}"
+                          cpu: "{ENV.K8S_SCANNER_CPU_REQUEST}"
+                          ephemeral-storage: "8G"
+                      volumeMounts:
+                        - name: common-space-volume
+                          mountPath: "{SkyScanK8sJobFactory.COMMON_SPACE_VOLUME_PATH}"
+                    - name: init-s3-{scan_id}
+                      image: {ENV.THIS_IMAGE_WITH_TAG}
+                      command: ["python", "-m", "s3_sidecar"]
+                      args: ["{SkyScanK8sJobFactory._STARTUP_JSON_FPATH}"]
+                      env: {_to_inline_yaml_str(s3_upload_envvars)}
+                      resources:
+                        limits:
+                          memory: "{ENV.K8S_SCANNER_SIDECAR_S3_MEM_LIMIT}"
+                          cpu: "{ENV.K8S_SCANNER_SIDECAR_S3_CPU_LIMIT}"
+                        requests:
+                          memory: "{ENV.K8S_SCANNER_SIDECAR_S3_MEM_REQUEST}"
+                          cpu: "{ENV.K8S_SCANNER_SIDECAR_S3_CPU_REQUEST}"
+                          ephemeral-storage: "1M"
+                      volumeMounts:
+                        - name: common-space-volume
+                          mountPath: "{SkyScanK8sJobFactory.COMMON_SPACE_VOLUME_PATH}"
                     - name: init-ewms-{scan_id}
                       image: {ENV.THIS_IMAGE_WITH_TAG}
                       command: ["python", "-m", "ewms_init_container"]
@@ -182,7 +223,7 @@ class SkyScanK8sJobFactory:
                     - name: {get_skyscan_server_container_name(scan_id)}
                       image: {images.get_skyscan_docker_image(docker_tag)}
                       command: []
-                      args: {_to_inline_yaml_str(scanner_server_args.split())}
+                      args: {_to_inline_yaml_str([*scanner_server_args.split(), "--reuse-startup-json"])}
                       env: {_to_inline_yaml_str(scanner_server_envvars)}
                       resources:
                         limits:
@@ -192,22 +233,6 @@ class SkyScanK8sJobFactory:
                           memory: "{scanner_server_memory_bytes}"
                           cpu: "{ENV.K8S_SCANNER_CPU_REQUEST}"
                           ephemeral-storage: "8G"
-                      volumeMounts:
-                        - name: common-space-volume
-                          mountPath: "{SkyScanK8sJobFactory.COMMON_SPACE_VOLUME_PATH}"
-                    - name: sidecar-s3-{scan_id}
-                      image: {ENV.THIS_IMAGE_WITH_TAG}
-                      command: ["python", "-m", "s3_sidecar"]
-                      args: ["{SkyScanK8sJobFactory._STARTUP_JSON_FPATH}", "--wait-indefinitely"]
-                      env: {_to_inline_yaml_str(s3_sidecar_envvars)}
-                      resources:
-                        limits:
-                          memory: "{ENV.K8S_SCANNER_SIDECAR_S3_MEM_LIMIT}"
-                          cpu: "{ENV.K8S_SCANNER_SIDECAR_S3_CPU_LIMIT}"
-                        requests:
-                          memory: "{ENV.K8S_SCANNER_SIDECAR_S3_MEM_REQUEST}"
-                          cpu: "{ENV.K8S_SCANNER_SIDECAR_S3_CPU_REQUEST}"
-                          ephemeral-storage: "1M"
                       volumeMounts:
                         - name: common-space-volume
                           mountPath: "{SkyScanK8sJobFactory.COMMON_SPACE_VOLUME_PATH}"

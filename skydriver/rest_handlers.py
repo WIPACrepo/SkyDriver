@@ -620,6 +620,30 @@ class ScanRescanHandler(BaseSkyDriverHandler):
 
     ROUTE = r"/scan/(?P<scan_id>\w+)/actions/rescan$"
 
+    async def _validate_docker_tag(self, scan_id: str) -> None:
+        """Raise 422 if the original scan's image can no longer be used."""
+        try:
+            docker_tag = await self.db.scan_requests.find_one_field(
+                get_scan_request_obj_filter(scan_id), "docker_tag"
+            )
+        except DocumentNotFoundException:
+            return  # the caller handles this
+
+        try:
+            await images.resolve_docker_tag(docker_tag)
+        except ImageNotFoundException as e:
+            raise web.HTTPError(
+                422,
+                reason="cannot rescan: the original scan's image was not found",
+                log_message=repr(e),
+            )
+        except ImageTooOldException as e:
+            raise web.HTTPError(
+                422,
+                reason=f"cannot rescan: {e}",
+                log_message=repr(e),
+            )
+
     @service_account_auth(roles=[USER_ACCT, INTERNAL_ACCT])  # type: ignore
     @maybe_redirect_scan_id(roles=[USER_ACCT])
     @openapi_tools.validate_request(config.OPENAPI_SPEC)
@@ -629,6 +653,10 @@ class ScanRescanHandler(BaseSkyDriverHandler):
         replace_scan = self.get_argument("replace_scan", False)
         # response args
         manifest_projection = self.get_argument("manifest_projection", "*")
+
+        # check image before changing anything -- it may have become unsupported since
+        #   the original scan
+        await self._validate_docker_tag(scan_id)
 
         if abort_first:
             await abort_scan(self.db.manifests, scan_id, self.ewms_rc)

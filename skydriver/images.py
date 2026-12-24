@@ -1,6 +1,7 @@
 """Utilities for dealing with docker/cvmfs/singularity images."""
 
 import asyncio
+import datetime as dt
 import logging
 from pathlib import Path
 
@@ -22,8 +23,10 @@ class ImageTooOldException(Exception):
     def __init__(self):
         # NOTE - this message is sent to user, so don't supply tag name (security)
         super().__init__(
-            f"Image tag is older than the minimum supported tag "
-            f"'{ENV.MIN_SKYMAP_SCANNER_TAG}'. Contact admins for more info."
+            f"This Skymap Scanner image is too old for this version of SkyDriver. "
+            f"Releases up to {ENV.LAST_UNSUPPORTED_SKYMAP_SCANNER_RELEASE} are not "
+            f"supported. Use a newer release, or a testing image built on or after "
+            f"{_MIN_IMAGE_DATE:%Y-%m-%d}."
         )
 
 
@@ -33,6 +36,9 @@ class ImageTooOldException(Exception):
 
 _IMAGE_NAME = "skymap_scanner"
 _SKYSCAN_DOCKER_IMAGE_NAMESPACE = "icecube"
+
+# parse at import, so a bad value stops the server from starting
+_MIN_IMAGE_DATE = dt.datetime.fromisoformat(ENV.MIN_SKYMAP_SCANNER_IMAGE_DATE)
 
 
 # ---------------------------------------------------------------------------------------
@@ -55,13 +61,6 @@ def get_skyscan_docker_image(tag: str) -> str:
 
 # ---------------------------------------------------------------------------------------
 # utils
-
-
-@async_lru.alru_cache  # cache forever
-async def min_skyscan_tag_ts() -> float:
-    """Get the timestamp for when the `MIN_SKYMAP_SCANNER_TAG` image was created."""
-    info, _ = await get_info_from_docker_hub(ENV.MIN_SKYMAP_SCANNER_TAG)
-    return DockerHubRegistryTools.parse_image_ts(info)
 
 
 @async_lru.alru_cache  # cache forever -- errors aren't cached (i.e. a missing image tag)
@@ -97,7 +96,7 @@ async def resolve_docker_tag(docker_tag: str) -> str:
     # -> check tag exists
     dh_info, _ = await get_info_from_docker_hub(docker_tag)
     # -> check image is not too old
-    if DockerHubRegistryTools.parse_image_ts(dh_info) < await min_skyscan_tag_ts():
+    if DockerHubRegistryTools.parse_image_ts(dh_info) < _MIN_IMAGE_DATE.timestamp():
         raise ImageTooOldException()
 
     return docker_tag

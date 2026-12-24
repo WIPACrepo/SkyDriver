@@ -9,6 +9,13 @@ from pathlib import Path
 
 import boto3  # type: ignore[import-untyped]
 import requests
+from tenacity import (
+    before_sleep_log,
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
 from wipac_dev_tools import from_environment_as_dataclass, logging_tools
 from wipac_dev_tools.timing_tools import IntervalTimer
 
@@ -28,6 +35,32 @@ class EnvConfig:
 
 
 ENV = from_environment_as_dataclass(EnvConfig)
+
+
+UPLOAD_TIMEOUT = 60  # seconds, per attempt
+UPLOAD_MAX_ATTEMPTS = 5
+
+
+@retry(
+    retry=retry_if_exception_type(requests.exceptions.RequestException),
+    stop=stop_after_attempt(UPLOAD_MAX_ATTEMPTS),
+    wait=wait_exponential(min=2, max=30),
+    before_sleep=before_sleep_log(LOGGER, logging.WARNING),
+    reraise=True,
+)
+def _upload(fpath: Path, upload_details: dict) -> None:
+    """Upload the file, retrying on failure -- raises if all attempts fail."""
+    with open(fpath, "rb") as f:  # re-open on each attempt to read from the start
+        response = requests.post(
+            upload_details["url"],
+            data=upload_details["fields"],
+            files={"file": (fpath.name, f)},  # maps filename to obj
+            timeout=UPLOAD_TIMEOUT,
+        )
+
+    LOGGER.info(f"Upload response: {response.status_code}")
+    LOGGER.info(str(response.content))
+    response.raise_for_status()
 
 
 def post(fpath: Path) -> None:
@@ -54,15 +87,7 @@ def post(fpath: Path) -> None:
     upload_details = s3_client.generate_presigned_post(ENV.S3_BUCKET, ENV.S3_OBJECT_KEY)
     LOGGER.info(json.dumps(upload_details, indent=4))
     LOGGER.info("posting file to s3...")
-    with open(fpath, "rb") as f:
-        response = requests.post(
-            upload_details["url"],
-            data=upload_details["fields"],
-            files={"file": (fpath.name, f)},  # maps filename to obj
-        )
-
-    LOGGER.info(f"Upload response: {response.status_code}")
-    LOGGER.info(str(response.content))
+    _upload(fpath, upload_details)
 
 
 def main() -> None:
