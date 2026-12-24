@@ -79,10 +79,14 @@ class EnvConfig:
     SCAN_POD_WATCHDOG_DELAY: int = 1 * 60  # 1 min
 
     THIS_IMAGE_WITH_TAG: str = ""
-    # TODO: update this either in k8s or here
-    # NOTE: this image must support the scanner server's '--startup-json-only' and
-    #       '--reuse-startup-json'
-    MIN_SKYMAP_SCANNER_TAG: str = "v4.0.0"
+    # Scanner images pushed to Docker Hub before this date are rejected (ISO 8601, w/ tz).
+    # -> This is a date, not a tag, so that it also applies to testing branches' images,
+    #    and so that new releases are allowed without needing to update this.
+    # -> Images must support the scanner server's '--startup-json-only' and
+    #    '--reuse-startup-json'. No image before this date does.
+    MIN_SKYMAP_SCANNER_IMAGE_DATE: str = "2026-12-24T00:00:00Z"
+    # the newest release before that date -- only used in the error message
+    LAST_UNSUPPORTED_SKYMAP_SCANNER_RELEASE: str = "4.2.4"
 
     # k8s
     K8S_NAMESPACE: str = ""
